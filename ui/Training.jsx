@@ -1,6 +1,7 @@
 import React from 'react'
 import { money } from '../domain.js'
-import { SETUP_STEPS, isTraining, percent, statusText } from '../runs.js'
+import { openChat } from '../host.js'
+import { SETUP_STEPS, percent, statusText } from '../runs.js'
 import { Spark } from './Spark.jsx'
 
 const count = (n) => (Number.isFinite(n) ? n.toLocaleString() : null)
@@ -32,7 +33,7 @@ function SetupSteps({ step }) {
     <ol className="gx-steps">
       {SETUP_STEPS.map((label, i) => (
         <li key={label} className={i < step ? 'is-ok' : i === step ? 'is-now' : ''} aria-current={i === step ? 'step' : undefined}>
-          <i aria-hidden="true" />{label}{i < step && <span className="gl-sr"> done</span>}
+          <i aria-hidden="true" />{label}{i < step && <span className="gx-sr"> done</span>}
         </li>
       ))}
     </ol>
@@ -81,7 +82,10 @@ function outcome(run) {
   return 'Rental ended before it finished'
 }
 
-export function PastRuns({ runs, onOpenChat, onDownload }) {
+const download = (run, say) =>
+  window.mobius.fileExport.save(run.model_file, run.model_file.split('/').pop()).catch((e) => say(e.message))
+
+export function PastRuns({ runs, say }) {
   if (!runs.length) return null
   return (
     <>
@@ -93,8 +97,8 @@ export function PastRuns({ runs, onOpenChat, onDownload }) {
             <div><b>{run.dataset?.name || 'No dataset'}</b><small>{outcome(run)}</small></div>
             <span className="gx-v">{run.cost != null ? money(run.cost) : ''}</span>
             <div className="gx-btnrow">
-              {run.chat_id && <button className="gx-btn gx-sm" type="button" onClick={() => onOpenChat(run.chat_id)}>Open its chat</button>}
-              {run.model_file && <button className="gx-btn gx-sm" type="button" onClick={() => onDownload(run)}>Download model</button>}
+              {run.chat_id && <button className="gx-btn gx-sm" type="button" onClick={() => openChat(run.chat_id)}>Open its chat</button>}
+              {run.model_file && <button className="gx-btn gx-sm" type="button" onClick={() => download(run, say)}>Download model</button>}
             </div>
           </div>
         ))}
@@ -102,5 +106,3 @@ export function PastRuns({ runs, onOpenChat, onDownload }) {
     </>
   )
 }
-
-export const trainingCount = (runs) => runs.filter(isTraining).length

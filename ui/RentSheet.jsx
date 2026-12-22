@@ -1,95 +1,88 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { Warning, X } from '@openai/apps-sdk-ui/components/Icon'
-import { SETUPS, TTLS, guardCheck, money, quote } from '../domain.js'
-import { useModal } from './Overlays.jsx'
+import React, { useState } from 'react'
+import { Warning } from '@openai/apps-sdk-ui/components/Icon'
+import { BILLING_URL, MIN_BALANCE, SETUPS, TTLS, dateStamp, gpuName, guardCheck, guardUsage, money, placeName, quote } from '../domain.js'
+import { Chips, CloseButton, OutLink, Select, Switch } from './Controls.jsx'
+import { Dialog } from './Overlays.jsx'
+
+const defaultName = (node) => `${gpuName(node.gpu).replace(/\s+/g, '-').toLowerCase()}-${dateStamp().slice(5)}`
+
+// The first thing in the way of renting, with the button that solves it.
+function findProblem({ balance, sshKeys }, short, over, onGoAccount) {
+  if (balance == null) return { blocks: true, text: 'Connect Lium first, in Account.' }
+  if (short) {
+    return { blocks: true, text: `You have ${money(balance)}. Lium needs at least $${MIN_BALANCE}.`,
+      fix: <OutLink className="gx-btn" href={BILLING_URL}>Top up on Lium</OutLink> }
+  }
+  if (sshKeys?.length === 0) {
+    return { blocks: true, text: 'Add an SSH key first.', fix: <button className="gx-btn" type="button" onClick={onGoAccount}>Open Account</button> }
+  }
+  return over ? { text: over } : null
+}
+
+function GpuStepper({ gpus, min, max, onPick }) {
+  return (
+    <div className="gx-stepper">
+      <button type="button" aria-label="Fewer GPUs" disabled={gpus <= min} onClick={() => onPick(gpus - 1)}>−</button>
+      <output>{gpus}</output>
+      <button type="button" aria-label="More GPUs" disabled={gpus >= max} onClick={() => onPick(gpus + 1)}>+</button>
+    </div>
+  )
+}
+
+function Options({ node, choice, set }) {
+  const { minGpus, free } = node
+  return (
+    <>
+      {free > minGpus && <div className="gx-sec"><h3>GPUs</h3><GpuStepper gpus={choice.gpus} min={minGpus} max={free} onPick={(gpus) => set({ gpus })} /></div>}
+      <div className="gx-sec">
+        <h3><label htmlFor="rs-setup">Setup</label></h3>
+        <Select id="rs-setup" value={choice.setupId} options={SETUPS.map((s) => [s.id, s.name])} onPick={(setupId) => set({ setupId })} />
+        {choice.setupId === 'cuda' && node.cuda < 13 && node.cuda && <p>This machine supports only CUDA {node.cuda}. Pick PyTorch.</p>}
+      </div>
+      <div className="gx-sec">
+        <h3>Stop after</h3>
+        <Chips label="Stop after" value={choice.ttl} options={TTLS.map((h) => [h, `${h} h`])} onPick={(ttl) => set({ ttl })} />
+        <p>Stopping deletes its files.</p>
+      </div>
+      <details className="gx-more-options">
+        <summary>More options</summary>
+        <label htmlFor="rs-name">Name in My machines</label>
+        <input id="rs-name" className="gx-input" value={choice.name} maxLength={60} autoComplete="off" enterKeyHint="done"
+          onChange={(e) => set({ name: e.target.value.replace(/[^\w.-]/g, '-') })} />
+        <Switch on={choice.jupyter} label="Jupyter notebook" onToggle={(jupyter) => set({ jupyter })} />
+      </details>
+    </>
+  )
+}
 
 // Configure a machine, then rent it. Renting spends real money, so the
 // button opens one more confirmation with the exact maximum cost.
 // Only warnings get text: everything else is a label and a number.
-export function RentSheet({ node, paused, balance, sshCount, limits, usage, onClose, onRent, onGoAccount }) {
-  const ref = useRef(null)
-  const minN = Math.max(1, node.m)
-  const maxN = Math.max(minN, node.a)
-  const [gpus, setGpus] = useState(minN)
-  const [setup, setSetup] = useState('pytorch')
-  const [ttl, setTtl] = useState(2)
-  const [jupyter, setJupyter] = useState(true)
-  const [name, setName] = useState(() => `${node.g.replace(/^NVIDIA |GeForce /g, '').replace(/\s+/g, '-').toLowerCase()}-${new Date().toISOString().slice(5, 10)}`)
-  const [shown, setShown] = useState(false)
-  useModal(true, onClose, ref)
-  useEffect(() => { const t = setTimeout(() => setShown(true), 10); return () => clearTimeout(t) }, [])
-
-  const q = quote(node, gpus, ttl, balance)
-  const over = guardCheck(q.max, limits, usage)
-  const short = balance != null && q.after < 0
-  const noKey = sshCount === 0
-  const blocked = short || noKey || balance == null || !name.trim()
-  const chosen = SETUPS.find((s) => s.id === setup)
-  const cudaWarn = setup === 'cuda' && node.cuda && node.cuda < 13
-
-  let warning = ''
-  if (balance == null) warning = 'Connect Lium first, in Account.'
-  else if (short) warning = `You have ${money(balance)}. Lium needs at least $10.`
-  else if (noKey) warning = 'Add an SSH key first.'
-  else if (over) warning = over
-
+export function RentSheet({ node, account, guard, onClose, onRent, onGoAccount }) {
+  const [choice, setChoice] = useState(() => ({ gpus: node.minGpus, setupId: 'pytorch', ttl: 2, jupyter: true, name: defaultName(node) }))
+  const { perHour, max, short } = quote(node, choice.gpus, choice.ttl, account.balance)
+  const over = guardCheck(max, guard.limits, guardUsage(guard.ledger))
+  const problem = findProblem(account, short, over, onGoAccount)
+  const rent = () => onRent({ ...choice, node, max, over, setup: SETUPS.find((s) => s.id === choice.setupId) })
   return (
-    <>
-      <div className={`gl-scrim${shown ? ' is-open' : ''}`} onClick={onClose} />
-      <aside className={`gl-sheet${shown ? ' is-open' : ''}`} inert={!!paused} ref={ref} role="dialog" aria-modal="true" aria-labelledby="rs-title">
-        <div className="gl-sheet-head">
-          <div><h2 id="rs-title">Rent {node.g}</h2>
-            <p>{[node.ci, node.co].filter(Boolean).join(', ')} · {maxN === minN && `${minN} × `}{node.v} GB</p></div>
-          <button className="gl-btn is-icon is-ghost" type="button" onClick={onClose} aria-label="Close"><X width={16} height={16} /></button>
+    <Dialog className="gx-side gx-sheet" aria-labelledby="rs-title" onClose={onClose}>
+      <div className="gx-top">
+        <div><h2 id="rs-title">Rent {node.gpu}</h2><p>{placeName(node.city, node.country)} · {node.free <= node.minGpus && `${node.minGpus} × `}{node.memory} GB</p></div>
+        <CloseButton onClose={onClose} />
+      </div>
+      <div className="gx-sheet-body">
+        <Options node={node} choice={choice} set={(change) => setChoice({ ...choice, ...change })} />
+        <div className="gx-total" aria-live="polite">
+          <div><span>Most it can cost</span><strong>{money(max)}</strong></div>
+          <small>{money(perHour)} per hour · price locked</small>
         </div>
-        <div className="gl-sheet-body">
-          {maxN > minN && (
-            <div className="gl-sec">
-              <h3>GPUs</h3>
-              <div className="gl-stepper">
-                <button type="button" aria-label="Fewer GPUs" disabled={gpus <= minN} onClick={() => setGpus(gpus - 1)}>−</button>
-                <output>{gpus}</output>
-                <button type="button" aria-label="More GPUs" disabled={gpus >= maxN} onClick={() => setGpus(gpus + 1)}>+</button>
-              </div>
-            </div>
-          )}
-          <div className="gl-sec">
-            <h3><label htmlFor="rs-setup">Setup</label></h3>
-            <select id="rs-setup" className="gl-select gl-wide" value={setup} onChange={(e) => setSetup(e.target.value)}>
-              {SETUPS.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
-            {cudaWarn && <p>This machine supports only CUDA {node.cuda}. Pick PyTorch.</p>}
-          </div>
-          <div className="gl-sec">
-            <h3>Stop after</h3>
-            <div className="gl-chips" role="group" aria-label="Stop after" style={{ margin: 0 }}>
-              {TTLS.map((h) => <button key={h} className="gl-chip" type="button" aria-pressed={h === ttl} onClick={() => setTtl(h)}>{h} h</button>)}
-            </div>
-            <p>Stopping deletes its files.</p>
-          </div>
-          <details className="gl-more">
-            <summary>More options</summary>
-            <label className="gl-fieldname" htmlFor="rs-name">Name in My machines</label>
-            <div className="gl-search">
-              <input id="rs-name" value={name} maxLength={60} autoComplete="off" enterKeyHint="done" onChange={(e) => setName(e.target.value.replace(/[^\w.-]/g, '-'))} /></div>
-            <label className="gl-toggle"><input type="checkbox" checked={jupyter} onChange={(e) => setJupyter(e.target.checked)} /> Jupyter notebook</label>
-          </details>
-          <div className="gl-total" aria-live="polite">
-            <div><span>Most it can cost</span><strong>{money(q.max)}</strong></div>
-            <small>{money(q.perH)} per hour · price locked</small>
-          </div>
-          {warning && <div className="gl-note is-warn" role="status"><Warning width={16} height={16} /><span>{warning}</span></div>}
-          {short && <a className="gl-btn is-sm" href="https://lium.io/billing" target="_blank" rel="noopener noreferrer">Top up on Lium</a>}
-          {noKey && balance != null && !short && <button className="gl-btn is-sm" type="button" onClick={onGoAccount}>Open Account</button>}
-        </div>
-        <div className="gl-sheet-foot">
-          <button className="gl-btn" type="button" onClick={onClose}>Cancel</button>
-          <button className="gl-btn is-strong" type="button" disabled={blocked}
-            onClick={() => onRent({ node, gpus, setup: chosen, ttl, jupyter, name: name.trim(), max: q.max, over })}>
-            Rent for up to {money(q.max)}
-          </button>
-        </div>
-      </aside>
-    </>
+        {problem && <div className="gx-note" role="status"><Warning width={16} height={16} /><span>{problem.text}</span></div>}
+        {problem?.fix}
+      </div>
+      <div className="gx-sheet-foot">
+        <button className="gx-btn gx-lg" type="button" onClick={onClose}>Cancel</button>
+        <button className="gx-btn gx-lg gx-primary" type="button" disabled={problem?.blocks || !choice.name} onClick={rent}>Rent for up to {money(max)}</button>
+      </div>
+    </Dialog>
   )
 }

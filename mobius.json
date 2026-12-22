@@ -1,7 +1,7 @@
 {
   "id": "gpu-lab",
   "name": "GPU Lab",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Rent Lium GPUs and train models on them from your Möbius chat, or pick a machine from live prices.",
   "entry": "index.jsx",
   "icon": "icon.png",
@@ -12,7 +12,7 @@
   ],
   "source_files": [
     "gpu-lab.md",
-    "agent.js",
+    "host.js",
     "brand.js",
     "sshkey.js",
     "ui/Welcome.jsx",
@@ -31,7 +31,14 @@
     "gpulab_status.py",
     "requirements.lock",
     "ui/Intro.jsx",
-    "guard.js"
+    "guard.js",
+    "account.js",
+    "market.js",
+    "rentals.js",
+    "setup.js",
+    "ui/Controls.jsx",
+    "ui/Header.jsx",
+    "ui/SshKeys.jsx"
   ],
   "store": {
     "hero": "static/store/hero.png",

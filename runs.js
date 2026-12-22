@@ -1,6 +1,7 @@
 // What each rental is doing. The agent writes runs/<id>.json when it sets a
 // machine up; watch-runs.py writes progress/<id>.json while it trains.
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { reportError, store, usePolling } from './host.js'
 
 export const SETUP_STEPS = ['Rent the GPU', 'Copy the dataset', 'Install the tools', 'Start training']
 const POLL_MS = 15000
@@ -9,26 +10,19 @@ const START_GRACE_MS = 3 * 60000 // a new rental can take a moment to be listed
 
 export function useRuns(visible) {
   const [runs, setRuns] = useState([])
-  useEffect(() => {
-    if (!visible || !window.mobius?.storage) return
-    const load = () => loadRuns(window.mobius.storage).then(setRuns)
-      .catch((e) => window.mobius.signal?.('error', { message: e.message, source: 'runs' }))
-    load()
-    const id = setInterval(load, POLL_MS)
-    return () => clearInterval(id)
-  }, [visible])
+  usePolling(() => loadRuns().then(setRuns).catch((e) => reportError(e, 'runs')), POLL_MS, visible && !!store())
   return runs
 }
 
-async function readFolder(store, folder) {
-  const { entries } = await store.listWithStatus(folder, { includeContent: true })
+async function readFolder(folder) {
+  const { entries } = await store().listWithStatus(folder, { includeContent: true })
   const files = entries.filter((e) => e.path?.endsWith('.json'))
-  const values = await Promise.all(files.map((e) => e.content ?? store.get(e.path)))
+  const values = await Promise.all(files.map((e) => e.content ?? store().get(e.path)))
   return new Map(files.map((e, i) => [e.path.split('/').pop().slice(0, -5), values[i]]).filter(([, v]) => v))
 }
 
-async function loadRuns(store) {
-  const [runs, progress] = await Promise.all([readFolder(store, 'runs/'), readFolder(store, 'progress/')])
+async function loadRuns() {
+  const [runs, progress] = await Promise.all([readFolder('runs/'), readFolder('progress/')])
   return [...runs].map(([id, run]) => ({ ...run, id, progress: progress.get(id) || null }))
     .sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))
 }
@@ -44,7 +38,7 @@ export function pastRuns(runs, pods, podsKnown, now = Date.now()) {
   return runs.filter((r) => isOver(r) || cutOff(r))
 }
 
-export const isTraining = (run) => run?.state === 'training' && run.progress?.state !== 'done' && run.progress?.state !== 'failed'
+export const isTraining = (run) => run?.state === 'training' && !(run.progress && isOver(run.progress))
 
 export function percent(run) {
   if (run.state === 'setup') return Math.round((Number(run.step) || 0) / SETUP_STEPS.length * 100)

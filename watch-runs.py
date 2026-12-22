@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Every two minutes: copy each active run's training progress into GPU Lab.
 
-Reads /workspace/gpulab-status.json on the machine (written by
+Reads the status file on the machine (written by
 gpulab_status.py) and saves it as progress/<run id>.json. With nothing
 training it exits at once. The agent alone writes runs/, this job alone
 writes progress/.
@@ -15,8 +15,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import gpu
+from gpulab_status import MAX_LOSSES, PATH as STATUS_FILE
 
-STATUS_FILE = "/workspace/gpulab-status.json"
 MAX_BYTES = 64_000
 STILL_ALIVE = timedelta(minutes=10)
 NUMBERS = ("step", "steps", "epoch", "epochs", "loss", "eta_s")
@@ -48,7 +48,7 @@ def clean(raw: dict) -> dict:
   out["state"] = state if state in ("training", "done", "failed") else "training"
   out["error"] = str(raw.get("error") or "")[:300]
   losses = raw.get("losses")
-  out["losses"] = [v for v in losses if number(v) is not None][-200:] if isinstance(losses, list) else []
+  out["losses"] = [v for v in losses if number(v) is not None][-MAX_LOSSES:] if isinstance(losses, list) else []
   return out
 
 
