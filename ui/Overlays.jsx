@@ -36,27 +36,12 @@ export function Confirm({ title, text, confirmLabel, danger, busy, onConfirm, on
           <h2 id="gl-d-title">{title}</h2>
           <p id="gl-d-text">{text}</p>
           <div className="gl-row2">
-            <button className="gl-btn" type="button" data-autofocus onClick={onCancel} disabled={busy}>Keep it</button>
+            <button className="gl-btn" type="button" data-autofocus onClick={onCancel} disabled={busy}>{danger ? 'Keep it' : 'Cancel'}</button>
             <button className={`gl-btn ${danger ? 'is-danger' : 'is-strong'}`} type="button" onClick={onConfirm} disabled={busy}>
               {busy ? 'Working…' : confirmLabel}
             </button>
           </div>
         </div>
-      </div>
-    </>
-  )
-}
-
-export function Tool({ title, subtitle, onClose, children }) {
-  const ref = useRef(null)
-  useModal(true, onClose, ref)
-  return (
-    <>
-      <div className="gl-tool-scrim" onClick={onClose} />
-      <div className="gl-tool" ref={ref} role="dialog" aria-modal="true" aria-labelledby="gl-tool-title">
-        <div className="lab-top"><h2 id="gl-tool-title">{title}</h2><button className="gl-btn" type="button" onClick={onClose}>Close</button></div>
-        {subtitle && <strong>{subtitle}</strong>}
-        {children}
       </div>
     </>
   )

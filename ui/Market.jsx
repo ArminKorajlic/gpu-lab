@@ -94,6 +94,23 @@ function SidePanel({ node, onClose, onRent }) {
   )
 }
 
+export function NodeRow({ node: x, selected, onOpen, onRent }) {
+  return (
+    <div className={`gx-tr gx-row${selected ? ' is-sel' : ''}`} role="row" tabIndex={0}
+      onClick={() => onOpen(x)} onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(x) }}>
+      <span className="gx-gpu-name" role="cell"><b>{x.g}</b>{x.t === 'spot' && <span className="gx-tag">Spot</span>}<small>{x.a} free</small><small className="gx-show-sm">{x.v} GB · {x.ci || x.co}</small></span>
+      <span role="cell" className="gx-hide-sm gx-mem">{x.v} GB</span>
+      <span role="cell" className="gx-hide-sm gx-loc"><span className="gx-cc">{x.cc || '··'}</span><span>{x.ci || x.co}</span></span>
+      <span role="cell" className="gx-hide-sm"><Rel r={x.rel} /></span>
+      <span role="cell" className="gx-pr">{money(x.p)}<small>/h</small></span>
+      <span role="cell" className="gx-go">
+        <button className="gx-btn gx-sm" type="button" disabled={!isRentable(x)}
+          onClick={(e) => { e.stopPropagation(); onRent(x) }}>{isRentable(x) ? 'Rent' : 'Busy'}</button>
+      </span>
+    </div>
+  )
+}
+
 export function Market({ nodes, feedState, onRefresh, onRent }) {
   const [f, setF] = useState(DEFAULT_FILTERS)
   const [filtersOpen, setFiltersOpen] = useState(false)
@@ -146,20 +163,7 @@ export function Market({ nodes, feedState, onRefresh, onRent }) {
         {feedState === 'loading' && !nodes.length ? <div className="gx-emptyrow"><span className="gl-spin" /> Loading Lium prices…</div>
           : feedState === 'error' && !nodes.length ? <div className="gx-emptyrow">Lium prices didn't load. <button className="gx-btn gx-sm" type="button" onClick={onRefresh}>Try again</button></div>
             : !list.length ? <div className="gx-emptyrow">No matches. <button className="gx-btn gx-sm" type="button" onClick={() => setF(DEFAULT_FILTERS)}>Clear filters</button></div>
-              : list.map((x) => (
-                <div key={x.id} className={`gx-tr gx-row${selected === x.id ? ' is-sel' : ''}`} role="row" tabIndex={0}
-                  onClick={() => setSelected(x.id)} onKeyDown={(e) => { if (e.key === 'Enter') setSelected(x.id) }}>
-                  <span className="gx-gpu-name" role="cell"><b>{x.g}</b>{x.t === 'spot' && <span className="gx-tag">Spot</span>}<small>{x.a} free</small><small className="gx-show-sm">{x.v} GB · {x.ci || x.co}</small></span>
-                  <span role="cell" className="gx-hide-sm gx-mem">{x.v} GB</span>
-                  <span role="cell" className="gx-hide-sm gx-loc"><span className="gx-cc">{x.cc || '··'}</span><span>{x.ci || x.co}</span></span>
-                  <span role="cell" className="gx-hide-sm"><Rel r={x.rel} /></span>
-                  <span role="cell" className="gx-pr">{money(x.p)}<small>/h</small></span>
-                  <span role="cell" className="gx-go">
-                    <button className="gx-btn gx-sm" type="button" disabled={!isRentable(x)}
-                      onClick={(e) => { e.stopPropagation(); onRent(x) }}>{isRentable(x) ? 'Rent' : 'Busy'}</button>
-                  </span>
-                </div>
-              ))}
+              : list.map((x) => <NodeRow key={x.id} node={x} selected={selected === x.id} onOpen={(n) => setSelected(n.id)} onRent={onRent} />)}
       </div>
 
       {node && <SidePanel node={node} onClose={() => setSelected(null)} onRent={(n) => { setSelected(null); onRent(n) }} />}
