@@ -124,11 +124,6 @@ export function guardCheck(max, limits, usage) {
   return ''
 }
 
-export function duration(seconds) {
-  const s = Math.max(0, Math.floor(seconds))
-  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((v) => String(v).padStart(2, '0')).join(':')
-}
-
 export function podRemovalAt(pod) {
   const iso = pod.removal_scheduled_at || pod.removal_at
   if (iso) return new Date(iso)
@@ -161,18 +156,13 @@ export function readGpuUsage(data) {
   }))
 }
 
-export const AGENT_KEY_PATH = '/data/lium-agent/id_ed25519'
 export const AGENT_KEY_NAME = 'mobius-agent'
 
-// keyPath: where this Möbius keeps the agent's private SSH key, or null.
-// A key GPU Lab created sits in app storage, readable but not private, so the
-// agent copies it to a 600 file first (ssh refuses keys others can read).
-export function chatDraft(pod, task, keyPath) {
-  const ssh = pod.ssh_connect_cmd || pod.starting_ssh_connect_cmd
-  const copy = keyPath && keyPath.endsWith('.txt') ? `Copy the Möbius agent key ${keyPath} to a private file (chmod 600) and use that. ` : ''
-  const key = keyPath ? (copy ? '<that file>' : keyPath) : ''
-  const connect = !keyPath ? (ssh ? `Its SSH command is: ${ssh} . ` : '')
-    : copy + (ssh ? `Connect with: ${ssh} -i ${key} . ` : `Connect by SSH with the Möbius agent key once it is running. `)
-  return `Use only my Lium rental "${pod.pod_name}" (pod ${pod.id}, ${podLabel(pod)}). ` + connect +
-    `Manage the rental through the lium-api-key in my key vault. ${task.trim()}`
+// New accounts sign up through this link, so Lium credits the referral.
+export const SIGNUP_URL = 'https://lium.io/register?ref=LIUM-WRDUGXQN'
+
+// The cheapest free machine of each 24 GB+ model, cheapest first.
+export function cheapestModels(nodes, count = 5) {
+  const list = filterNodes(nodes, { ...DEFAULT_FILTERS, vram: 24 }).filter(isRentable)
+  return groupByModel(list).slice(0, count).map(([, [node]]) => node)
 }

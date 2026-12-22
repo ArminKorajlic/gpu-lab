@@ -1,17 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Plus, Reload } from '@openai/apps-sdk-ui/components/Icon'
+import { Reload } from '@openai/apps-sdk-ui/components/Icon'
 import { CSS } from './theme.js'
 import { ICON } from './brand.js'
 import { createLium } from './lium.js'
-import { DEFAULT_GUARD, guardUsage, money, normalize, podLabel, podRemovalAt, readGpuUsage } from './domain.js'
+import { readGuard, updateGuard } from './guard.js'
+import { guardUsage, money, normalize, podLabel, podRemovalAt, readGpuUsage } from './domain.js'
 import { Market } from './ui/Market.jsx'
-import { ChatTool, Machines, SshTool } from './ui/Machines.jsx'
+import { Machines } from './ui/Machines.jsx'
+import { openChat, startChat } from './agent.js'
+import { useRuns } from './runs.js'
 import { Account } from './ui/Account.jsx'
 import { RentSheet } from './ui/RentSheet.jsx'
 import { Confirm, Toast } from './ui/Overlays.jsx'
+import { Intro } from './ui/Intro.jsx'
 import { Welcome, setupCount } from './ui/Welcome.jsx'
 import { createSshKey } from './sshkey.js'
-import { AGENT_KEY_NAME, AGENT_KEY_PATH } from './domain.js'
+import { AGENT_KEY_NAME } from './domain.js'
 
 const TABS = [['machines', 'My machines'], ['market', 'Market'], ['account', 'Account']]
 const HISTORY = 40
@@ -24,9 +28,10 @@ function useVisible() {
 
 const AGENT_KEY_FILE = 'ssh/mobius-agent-key.txt'
 
-export default function App({ appId, token }) {
+export default function App({ token }) {
   const lium = useMemo(() => createLium(token), [token])
   const visible = useVisible()
+  const runs = useRuns(visible)
   const [tab, setTab] = useState('machines')
   const [nodes, setNodes] = useState([])
   const [feed, setFeed] = useState({ state: 'loading', at: null })
@@ -38,16 +43,15 @@ export default function App({ appId, token }) {
   const [sshKeys, setSshKeys] = useState(null)
   const [usage, setUsage] = useState({})
   const [history, setHistory] = useState({})
-  const [guard, setGuard] = useState({ limits: DEFAULT_GUARD, ledger: [] })
+  const [guard, setGuard] = useState(readGuard(null))
   const [renting, setRenting] = useState(null)
   const [confirm, setConfirm] = useState(null)
   const [busy, setBusy] = useState(false)
-  const [tool, setTool] = useState(null)
   const [toast, setToast] = useState('')
   const toastTimer = useRef(null)
   const ready = useRef(false)
-  const [setup, setSetup] = useState(null) // {seen, skipped, agentKey}; null until loaded
-  const [view, setView] = useState('app')
+  const [setup, setSetup] = useState(null) // {seen, skipped}; null until loaded
+  const [view, setView] = useState('loading') // loading | intro | welcome (setup) | app
 
   const say = useCallback((msg) => {
     setToast(msg)
@@ -95,14 +99,15 @@ export default function App({ appId, token }) {
   useEffect(() => {
     loadFeed(false)
     const store = window.mobius?.storage
-    if (!store) { askAccess(); return }
+    if (!store) { setView('app'); askAccess(); return }
     store.get('setup.json').then((v) => {
       const saved = v || { seen: false, skipped: {} }
       setSetup(saved)
-      if (saved.seen) askAccess(); else { setAccess('idle'); setView('welcome') }
-    }).catch(() => { setSetup({ seen: true, skipped: {} }); askAccess() })
+      setView(saved.seen ? 'app' : 'intro')
+      if (saved.seen) askAccess(); else setAccess('idle')
+    }).catch(() => { setSetup({ seen: true, skipped: {} }); setView('app'); askAccess() })
     return store.subscribe('guard.json', (v) => {
-      if (v) setGuard({ limits: { ...DEFAULT_GUARD, ...v.limits }, ledger: Array.isArray(v.ledger) ? v.ledger : [] })
+      if (v) setGuard(readGuard(v))
     })
   }, [])
 
@@ -159,9 +164,8 @@ export default function App({ appId, token }) {
     return () => clearInterval(id)
   }, [access, visible, tab, pods, lium])
 
-  const saveGuard = useCallback((next) => {
-    setGuard(next)
-    window.mobius?.storage?.set('guard.json', next).catch((e) => say(`Couldn't save: ${e.message}`))
+  const saveGuard = useCallback(async (change) => {
+    try { setGuard(await updateGuard(change)) } catch (e) { say(`Couldn't save: ${e.message}`) }
   }, [say])
 
   const usageNow = guardUsage(guard.ledger)
@@ -174,8 +178,11 @@ export default function App({ appId, token }) {
   }, [say])
   const setupCtx = { access, balance: me ? Number(me.balance) : null, sshKeys: sshKeys || [], skipped: setup?.skipped || {} }
   const setupDone = setupCount(setupCtx)
-  const agentKeyPath = setup?.agentKey ? `/data/apps/${appId}/${AGENT_KEY_FILE}`
-    : (sshKeys || []).some((k) => String(k.name).startsWith(AGENT_KEY_NAME)) ? AGENT_KEY_PATH : null
+  // Until the account has answered, a setup count would be wrong for a moment.
+  const setupKnown = access !== 'checking' && (access !== 'granted' || !!(me && sshKeys))
+
+  // The agent can rent from chat and add to the ledger while this app is hidden.
+  useEffect(() => { if (visible) window.mobius?.storage?.get('guard.json').catch(() => {}) }, [visible])
 
   // While the welcome screen waits for a top-up, re-read the balance every 10 s.
   useEffect(() => {
@@ -201,7 +208,6 @@ export default function App({ appId, token }) {
       await store.remove(AGENT_KEY_FILE).catch(() => {})
       throw e
     }
-    saveSetup({ ...(setup || {}), agentKey: true })
     setSshKeys(await lium.sshKeys())
     window.mobius?.signal?.('item_created', { type: 'ssh_key' })
     say('Möbius created a key and added it to Lium')
@@ -212,15 +218,14 @@ export default function App({ appId, token }) {
     for (const id of ['lium', 'balance', 'ssh']) if (!(id === 'lium' ? access === 'granted' : id === 'balance' ? Number(me?.balance) > 0 : (sshKeys || []).length)) skipped[id] = true
     saveSetup({ ...(setup || {}), seen: true, skipped })
     setView('app')
-    setTab('market')
+    setTab('machines')
   }
 
   function onRent(choice) {
     setConfirm({
       title: `Rent ${choice.gpus} × ${choice.node.g}?`,
-      text: `${choice.over ? choice.over + ' ' : ''}"${choice.name}" starts now with ${choice.setup.name} and stops by itself after ${choice.ttl} h. ` +
-        `It can cost up to ${money(choice.max)} from your Lium balance. Ending it early stops billing.`,
-      label: `Rent for up to ${money(choice.max)}`,
+      text: `${choice.over ? choice.over + ' ' : ''}Up to ${money(choice.max)}. Stops by itself after ${choice.ttl} h.`,
+      label: 'Rent',
       run: async () => {
         const body = {
           pod_name: choice.name,
@@ -233,7 +238,7 @@ export default function App({ appId, token }) {
         }
         const key = crypto.randomUUID()
         await lium.rent(choice.node.id, body, key)
-        saveGuard({ ...guard, ledger: [...guard.ledger, { id: key, at: new Date().toISOString(), name: choice.name, gpu: `${choice.gpus} × ${choice.node.g}`, max: choice.max, ttl: choice.ttl }].slice(-200) })
+        saveGuard((g) => ({ ...g, ledger: [...g.ledger, { id: key, at: new Date().toISOString(), name: choice.name, gpu: `${choice.gpus} × ${choice.node.g}`, max: choice.max, ttl: choice.ttl }].slice(-200) }))
         window.mobius?.signal?.('item_created', { type: 'rental' })
         setRenting(null)
         setTab('machines')
@@ -243,12 +248,16 @@ export default function App({ appId, token }) {
     })
   }
 
-  function onAct(kind, pod) {
-    if (kind === 'chat' || kind === 'ssh') return setTool({ kind, pod })
+  function downloadModel(run) {
+    window.mobius.fileExport.save(run.model_file, run.model_file.split('/').pop()).catch((e) => say(e.message))
+  }
+
+  function onAct(kind, pod, run) {
+    if (kind === 'chat') return run?.chat_id ? openChat(run.chat_id) : startChat(pod)
     if (kind === 'end') {
       return setConfirm({
-        title: `End rental for ${pod.pod_name}?`,
-        text: `GPU billing stops. Running jobs end and local files are permanently deleted. Cost so far: ${money(pod.spend_to_date, 4)}.`,
+        title: `End ${pod.pod_name}?`,
+        text: `Its files are deleted for good. Cost so far: ${money(pod.spend_to_date)}.`,
         label: 'End rental', danger: true,
         run: async () => {
           await lium.end(pod)
@@ -264,8 +273,8 @@ export default function App({ appId, token }) {
       const extra = Number(pod.price) || 0
       return setConfirm({
         title: `Extend ${pod.pod_name} by 1 hour?`,
-        text: `Auto-stop moves to ${new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(new Date(base + 3600e3))}. That can cost up to ${money(extra)} more (${podLabel(pod)}).`,
-        label: 'Extend 1 h',
+        text: `Up to ${money(extra)} more. Stops at ${new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(new Date(base + 3600e3))}.`,
+        label: 'Extend',
         run: async () => {
           await lium.scheduleRemoval(pod, new Date(base + 3600e3).toISOString())
           say('Auto-stop extended by 1 hour')
@@ -296,13 +305,15 @@ export default function App({ appId, token }) {
   return (
     <div className="gl-app">
       <style>{CSS}</style>
-      {view === 'welcome' ? (
-        <Welcome ctx={setupCtx} me={me} onConnect={askAccess}
+      {view === 'intro' && <Intro onSetUp={() => setView('welcome')} onLookAround={leaveSetup} />}
+      {view === 'welcome' && (
+        <Welcome ctx={setupCtx} onConnect={askAccess}
           onTopUp={() => { window.open('https://lium.io/billing', '_blank', 'noopener,noreferrer'); if (access === 'granted') loadAccount() }}
           onSkip={(id) => saveSetup({ ...(setup || {}), skipped: { ...(setup?.skipped || {}), [id]: true } })}
           onAddKey={addKey} onCreateKey={createKey} onLeave={leaveSetup} />
-      ) : (
-      <div className="gl-root gx" inert={!!(renting || confirm || tool)}>
+      )}
+      {view === 'app' && (
+      <div className="gl-root gx" inert={!!(renting || confirm)}>
         <div className="gx-col">
         <header className="gx-hdr">
           <div className="gx-brand"><img src={ICON} alt="" width="28" height="28" /><span className="gx-hide-sm">GPU Lab</span></div>
@@ -317,31 +328,27 @@ export default function App({ appId, token }) {
               <i /><span className="gx-hide-sm">{feed.state === 'loading' ? 'Loading…' : feed.state === 'live' ? 'Live' : 'Offline'}{feed.at ? ` · ${new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(new Date(feed.at))}` : ''}</span>
             </span>
           )}
-          {setup?.seen && setupDone < 3 && (
-            <button className="gl-finish gx-hide-sm" type="button" onClick={() => setView('welcome')}>Finish setup · {setupDone}/3</button>
+          {balance != null && (
+            <button className="gx-bal" type="button" onClick={() => setTab('account')} title="Open Account">
+              <b>{money(balance)}</b>
+              <span className="gx-hide-sm">{burn ? `· ~${Math.round(balance / burn)} h left` : 'balance'}</span>
+            </button>
           )}
-          <button className="gx-bal" type="button" onClick={() => setTab('account')} title="Open Account">
-            <b>{balance == null ? '—' : money(balance)}</b>
-            <span className="gx-hide-sm">{balance == null ? (access === 'granted' ? 'Lium' : 'not connected') : burn ? `· ~${Math.round(balance / burn)} h left` : 'balance'}</span>
-          </button>
           <button className="gx-btn gx-icon" type="button" aria-label="Refresh" onClick={() => { loadFeed(true); if (access === 'granted') { loadAccount(); loadPods() } }}>
             <Reload width={15} height={15} />
           </button>
-          {tab !== 'market' && (
-            <button className="gx-btn gx-primary" type="button" onClick={() => setTab('market')}><Plus width={15} height={15} /><span className="gx-hide-sm">Rent a GPU</span></button>
-          )}
         </header>
 
         {tab === 'market' && <Market nodes={nodes} feedState={feed.state} onRefresh={() => loadFeed(true)} onRent={(node) => setRenting(node)} />}
         {tab === 'machines' && (
-          <Machines access={access} podsState={podsState} pods={pods} usage={usage} history={history} active={visible}
-            nodes={nodes} balance={balance} setupDone={setupDone} onRent={(node) => setRenting(node)}
-            onGoMarket={() => setTab('market')} onAct={onAct} onOpenSetup={() => setView('welcome')} />
+          <Machines access={access} podsState={podsState} pods={pods} runs={runs} usage={usage} history={history} active={visible}
+            nodes={nodes} feedState={feed.state} setupDone={setupDone} setupKnown={setupKnown} onRent={(node) => setRenting(node)}
+            onGoMarket={() => setTab('market')} onAct={onAct} onDownload={downloadModel} onOpenSetup={() => setView('welcome')} />
         )}
         {tab === 'account' && (
           <Account access={access} me={me} meState={meState} limits={guard.limits} usage={usageNow} ledger={guard.ledger} sshKeys={sshKeys} pods={pods}
-            onLimits={(limits) => saveGuard({ ...guard, limits })} onRecheck={loadAccount}
-            setupCtx={setupCtx} setupDone={setupDone} onOpenSetup={() => setView('welcome')}
+            onLimits={(limits) => saveGuard((g) => ({ ...g, limits }))} onRecheck={loadAccount}
+            setupDone={setupDone} onOpenSetup={() => setView('welcome')}
             onAddKey={addKey} onCreateKey={createKey}
             onRemoveKey={async (id) => { await lium.removeSshKey(id); setSshKeys(await lium.sshKeys()); say('Key removed from Lium') }} />
         )}
@@ -357,8 +364,6 @@ export default function App({ appId, token }) {
         <Confirm title={confirm.title} text={confirm.text} confirmLabel={confirm.label} danger={confirm.danger} busy={busy}
           onConfirm={runConfirm} onCancel={() => !busy && setConfirm(null)} />
       )}
-      {tool?.kind === 'chat' && <ChatTool pods={pods} start={tool.pod} keyPath={agentKeyPath} onClose={() => setTool(null)} />}
-      {tool?.kind === 'ssh' && <SshTool pod={tool.pod} onClose={() => setTool(null)} />}
       <Toast message={toast} />
     </div>
   )

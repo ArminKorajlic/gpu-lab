@@ -1,12 +1,10 @@
 import React, { useState } from 'react'
 import { ArrowUpRight, Check, ChevronRight } from '@openai/apps-sdk-ui/components/Icon'
-import { AGENT_KEY_NAME, money } from '../domain.js'
-import { stepStatus, SshPaste } from './Welcome.jsx'
+import { AGENT_KEY_NAME, SIGNUP_URL, money } from '../domain.js'
+import { SshPaste } from './Welcome.jsx'
 import { Modal } from './Overlays.jsx'
 
 const isAgentKey = (k) => String(k.name).startsWith(AGENT_KEY_NAME)
-
-function Done() { return <span className="gx-ok"><Check width={14} height={14} />Done</span> }
 
 function MoneyField({ label, value, onChange }) {
   return (
@@ -34,15 +32,15 @@ function LimitsModal({ limits, usage, onSave, onClose }) {
     )
   }
   return (
-    <Modal title="Spending limits" sub="Rentals past a limit ask you once more. Running jobs continue." onClose={onClose}
+    <Modal title="Spending limits" sub="Above a limit, you're asked once more." onClose={onClose}
       footer={<>
         <button className="gx-btn gx-ghost" type="button" onClick={onClose}>Cancel</button>
         <button className="gx-btn gx-primary" type="button" disabled={!valid}
           onClick={() => { onSave({ day: num(draft.day), mon: num(draft.mon), one: num(draft.one) }); onClose() }}>Save</button>
       </>}>
-      {row('day', 'Daily limit', usage.today, `${money(usage.today)} of ${money(num(draft.day) || 0)} started today`)}
-      {row('mon', 'Monthly limit', usage.month, `${money(usage.month)} of ${money(num(draft.mon) || 0)} started in ${month}`)}
-      {row('one', 'Per rental', null, 'Counts the most a rental can cost before its auto-stop.')}
+      {row('day', 'Daily limit', usage.today, `${money(usage.today)} used today`)}
+      {row('mon', 'Monthly limit', usage.month, `${money(usage.month)} used in ${month}`)}
+      {row('one', 'Per rental', null, 'The most one rental can cost.')}
     </Modal>
   )
 }
@@ -55,10 +53,10 @@ function KeysModal({ access, sshKeys, onAddKey, onCreateKey, onRemoveKey, onClos
   const keys = sshKeys || []
   const run = async (tag, fn) => { setBusy(tag); setMsg(''); try { await fn() } catch (e) { setMsg(e.message) } setBusy('') }
   return (
-    <Modal title="SSH keys and connection" sub="Keys on your Lium account go on every new rental." onClose={onClose}
+    <Modal title="SSH keys" sub="Added to every new rental." onClose={onClose}
       footer={<button className="gx-btn gx-primary" type="button" onClick={onClose}>Done</button>}>
-      {access !== 'granted' ? <p className="gx-muted gx-small">Connect your Lium account to see and add keys.</p>
-        : keys.length === 0 ? <p className="gx-muted gx-small">No keys on Lium yet. Lium needs one to start a machine.</p>
+      {access !== 'granted' ? <p className="gx-muted gx-small">Connect Lium first.</p>
+        : keys.length === 0 ? <p className="gx-muted gx-small">No keys yet.</p>
           : keys.map((k) => (
             <div className="gx-keyrow" key={k.id}>
               <div><b>{isAgentKey(k) ? 'Möbius agent' : k.name}</b><small>{String(k.public_key || '').slice(0, 48)}…</small></div>
@@ -78,14 +76,12 @@ function KeysModal({ access, sshKeys, onAddKey, onCreateKey, onRemoveKey, onClos
           ))}
       {access === 'granted' && (pasting
         ? <SshPaste onCancel={() => setPasting(false)} onSave={async (pub) => { await onAddKey(pub); setPasting(false) }} />
-        : <div className="gx-row">
+        : <div className="gx-btnrow">
           <button className="gx-btn gx-sm" type="button" onClick={() => setPasting(true)}>Paste a key</button>
           <button className="gx-btn gx-sm" type="button" disabled={busy === 'create'} onClick={() => run('create', onCreateKey)}>
             {busy === 'create' ? 'Creating…' : 'Create one for me'}</button>
         </div>)}
       {msg && <p className="gx-small gx-err">{msg}</p>}
-      <div className="gx-kv"><span>Lium connection</span>{access === 'granted' ? <span className="gx-ok"><Check width={14} height={14} />Connected · key in your vault</span> : <span className="gx-muted">Not connected</span>}</div>
-      <div className="gx-kv"><span>Can move money</span><span className="gx-muted">No · top-ups happen on lium.io</span></div>
     </Modal>
   )
 }
@@ -95,9 +91,9 @@ function HistoryModal({ ledger, pods, onClose }) {
   const rows = ledger.slice().reverse()
   const fmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   return (
-    <Modal title="Rental history" sub="Rentals started from GPU Lab, newest first." onClose={onClose}
+    <Modal title="Rental history" onClose={onClose}
       footer={<button className="gx-btn gx-primary" type="button" onClick={onClose}>Close</button>}>
-      {rows.length === 0 ? <p className="gx-muted gx-small">Nothing yet. Rentals you start here appear in this list.</p> : (
+      {rows.length === 0 ? <p className="gx-muted gx-small">Nothing yet.</p> : (
         <table className="gx-hist">
           <thead><tr><th>Rental</th><th>GPU</th><th className="gx-hide-sm">Started</th><th>Cost</th></tr></thead>
           <tbody>
@@ -118,40 +114,35 @@ function HistoryModal({ ledger, pods, onClose }) {
 }
 
 export function Account({ access, me, meState, limits, usage, ledger, sshKeys, pods, onLimits, onRecheck, onAddKey, onCreateKey, onRemoveKey,
-  setupCtx, setupDone, onOpenSetup }) {
+  setupDone, onOpenSetup }) {
   const [open, setOpen] = useState(null)
   const balance = me?.balance
   const burn = Number(me?.burn_per_hour) || 0
-  const keys = sshKeys || []
-  const status = (id) => { const st = stepStatus(id, setupCtx); return st === 'done' ? <Done /> : <span className="gx-muted">{st === 'skipped' ? 'Skipped' : 'Not set up'}</span> }
+  const connected = access === 'granted'
+  const short = (v) => money(v).replace('.00', '')
+  const fold = (title, value, onClick) => (
+    <button className="gx-fold" type="button" onClick={onClick}>{title}<span>{value} <ChevronRight width={14} height={14} /></span></button>
+  )
 
   return (
     <section role="tabpanel" aria-label="Account">
       <div className="gx-acct">
         <div className="gx-panel gx-box">
-          <h3>Balance</h3><p>Billed per second from your Lium balance.</p>
+          <h3>Balance</h3>
           <div className="gx-big">{balance == null ? '—' : money(balance)}</div>
-          <div className="gx-kv"><span>Spending now</span><span>{burn ? `${money(burn)} / hour` : 'nothing running'}</span></div>
-          <div className="gx-kv"><span>Lasts at this rate</span><span>{burn && balance ? `about ${Math.round(balance / burn)} hours` : '—'}</span></div>
-          <div className="gx-row" style={{ marginTop: 12 }}>
-            <a className="gx-btn gx-primary" href="https://lium.io/billing" target="_blank" rel="noopener noreferrer">Top up on lium.io <ArrowUpRight width={13} height={13} /></a>
-            <button className="gx-btn gx-ghost" type="button" onClick={onRecheck} disabled={meState === 'loading'}>{meState === 'loading' ? 'Checking…' : 'Check balance'}</button>
+          {burn > 0 && <p>{money(burn)}/h · about {Math.round(balance / burn)} h left</p>}
+          <div className="gx-btnrow" style={{ marginTop: 12 }}>
+            <a className="gx-btn gx-primary" href="https://lium.io/billing" target="_blank" rel="noopener noreferrer">Top up <ArrowUpRight width={13} height={13} /></a>
+            {connected
+              ? <button className="gx-btn gx-ghost" type="button" onClick={onRecheck} disabled={meState === 'loading'}>{meState === 'loading' ? 'Checking…' : 'Refresh'}</button>
+              : <a className="gx-btn gx-ghost" href={SIGNUP_URL} target="_blank" rel="noopener noreferrer">Sign up on Lium</a>}
           </div>
         </div>
         <div className="gx-stack">
-          <div className="gx-panel gx-box">
-            <h3>Setup</h3><p>{setupDone === 3 ? 'All set.' : `${setupDone} of 3 done.`}</p>
-            <div className="gx-kv"><span>Lium account</span>{status('lium')}</div>
-            <div className="gx-kv"><span>Balance</span>{status('balance')}</div>
-            <div className="gx-kv"><span>SSH access</span>{status('ssh')}</div>
-            {setupDone < 3 && <button className="gx-btn gx-sm" type="button" style={{ marginTop: 10 }} onClick={onOpenSetup}>Open setup</button>}
-          </div>
-          <button className="gx-fold" type="button" onClick={() => setOpen('limits')}>Spending limits
-            <span>{money(limits.day).replace('.00', '')}/day · {money(limits.mon).replace('.00', '')}/month · {money(limits.one).replace('.00', '')} per rental <ChevronRight width={14} height={14} /></span></button>
-          <button className="gx-fold" type="button" onClick={() => setOpen('keys')}>SSH keys and connection
-            <span>{access === 'granted' ? `${keys.length} key${keys.length === 1 ? '' : 's'} · connected` : 'not connected'} <ChevronRight width={14} height={14} /></span></button>
-          <button className="gx-fold" type="button" onClick={() => setOpen('history')}>Rental history
-            <span>{ledger.length} started here <ChevronRight width={14} height={14} /></span></button>
+          {setupDone < 3 && fold('Finish setup', `${setupDone} of 3`, onOpenSetup)}
+          {fold('Spending limits', `${short(limits.day)}/day`, () => setOpen('limits'))}
+          {fold('SSH keys', connected ? (sshKeys || []).length : '—', () => setOpen('keys'))}
+          {fold('Rental history', ledger.length, () => setOpen('history'))}
         </div>
       </div>
       {open === 'limits' && <LimitsModal limits={limits} usage={usage} onSave={onLimits} onClose={() => setOpen(null)} />}

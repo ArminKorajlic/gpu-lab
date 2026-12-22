@@ -1,18 +1,48 @@
 {
   "id": "gpu-lab",
   "name": "GPU Lab",
-  "version": "0.1.0",
-  "description": "Browse live Lium GPU prices, rent machines with a price lock and auto-stop, and watch them from Möbius.",
+  "version": "0.2.0",
+  "description": "Rent Lium GPUs and train models on them from your Möbius chat, or pick a machine from live prices.",
   "entry": "index.jsx",
   "icon": "icon.png",
   "offline_capable": false,
   "permissions": {},
-  "source_files": ["brand.js", "sshkey.js", "ui/Welcome.jsx", "theme.js", "lium.js", "domain.js", "ui/Market.jsx", "ui/Machines.jsx", "ui/Account.jsx", "ui/RentSheet.jsx", "ui/Overlays.jsx"],
+  "skills": [
+    "gpu-lab.md"
+  ],
+  "source_files": [
+    "gpu-lab.md",
+    "agent.js",
+    "brand.js",
+    "sshkey.js",
+    "ui/Welcome.jsx",
+    "theme.js",
+    "lium.js",
+    "domain.js",
+    "ui/Market.jsx",
+    "ui/Machines.jsx",
+    "ui/Account.jsx",
+    "ui/RentSheet.jsx",
+    "ui/Overlays.jsx",
+    "runs.js",
+    "ui/Training.jsx",
+    "ui/Spark.jsx",
+    "gpu.py",
+    "gpulab_status.py",
+    "requirements.lock",
+    "ui/Intro.jsx",
+    "guard.js"
+  ],
   "store": {
     "hero": "static/store/hero.png",
-    "tagline": "Rent cloud GPUs from Lium for training and fine-tuning, right inside Möbius.",
-    "description": "GPU Lab brings the Lium GPU marketplace into Möbius. My machines opens first: every rental with its cost so far, time until auto-stop and live GPU usage, with a details view per rental for memory, the SSH command, Extend and End.\n\nMarket lists every available machine with live prices. Search, sort, and open Filters for GPU memory, number of GPUs, price, region, reliability and Spot. Click a machine to see its full specs in a side panel, then configure it: setup (PyTorch, Axolotl fine-tuning, vLLM, llama.cpp or CUDA), auto-stop and Jupyter. You see the most the rental can cost before anything starts, the price is locked, and nothing is rented until you confirm.\n\nUse in chat hands a rental to your Möbius agent with a ready-made message you review before sending. A spending guard asks once more before rentals over your daily, monthly or per-rental limits. A short welcome setup walks new users through connecting Lium, adding balance and an SSH key; every step can be skipped and finished later.\n\nYou need a Lium account and API key. GPU Lab borrows the key from your Möbius key vault and never sees it. Rentals are billed by Lium from your Lium balance; top-ups happen on lium.io.",
+    "tagline": "Train models on Lium GPUs from your Möbius chat.",
+    "description": "Give your Möbius agent a dataset and say what to train. It picks the GPU, shows the most it can cost and waits for your yes.\n\nOr pick a machine yourself from live Lium prices, set auto-stop and see the most it can cost. My machines shows the dataset, training progress, cost and time left.\n\nYou need a Lium account and API key. GPU Lab borrows the key from your Möbius key vault and never sees it. Lium bills your Lium balance; top-ups happen on lium.io.",
     "screenshots": [
+      {
+        "src": "static/store/training.png",
+        "alt": "My machines while a model trains: the dataset, 64% progress with a falling loss curve, cost so far and time until the machine stops.",
+        "label": "Watch training"
+      },
       {
         "src": "static/store/market.png",
         "alt": "GPU Lab Market: a search box, Filters and sort above a compact table of Lium GPU machines with memory, location, reliability, price per GPU-hour and a Rent button.",
@@ -31,5 +61,13 @@
     ],
     "category": "productivity"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "python": {
+    "lock": "requirements.lock"
+  },
+  "schedule": {
+    "default": "*/2 * * * *",
+    "user_configurable": false,
+    "job": "watch-runs.py"
+  }
 }
