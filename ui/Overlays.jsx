@@ -1,70 +1,80 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useRef } from 'react'
+import { CloseButton } from './Controls.jsx'
 
-// Focus moves in, stays in, Escape closes, focus returns to the opener.
-export function useModal(open, onClose, boxRef) {
-  useEffect(() => {
-    if (!open) return
-    const opener = document.activeElement
-    const box = boxRef.current
-    const first = () => box?.querySelector('[data-autofocus], button:not([disabled]), textarea, select, input')
-    setTimeout(() => first()?.focus(), 40)
-    const onKey = (e) => {
-      if (box?.closest('[inert]')) return // a dialog above this one owns the keys
-      if (e.key === 'Escape') { e.stopPropagation(); onClose() }
-      if (e.key !== 'Tab' || !box) return
-      const f = [...box.querySelectorAll('button:not([disabled]), textarea, select, input, a[href]')]
-      if (!f.length) return
-      if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f.at(-1).focus() }
-      else if (!e.shiftKey && document.activeElement === f.at(-1)) { e.preventDefault(); f[0].focus() }
-    }
-    document.addEventListener('keydown', onKey, true)
-    return () => {
-      document.removeEventListener('keydown', onKey, true)
-      if (opener && document.body.contains(opener)) opener.focus()
-    }
-  }, [open])
-}
-
-export function Confirm({ title, text, confirmLabel, danger, busy, onConfirm, onCancel }) {
+// A native modal: the browser keeps focus inside, handles Escape and returns
+// focus when it goes.
+export function Dialog({ onClose, children, ...props }) {
   const ref = useRef(null)
-  useModal(true, onCancel, ref)
-  return (
-    <>
-      <div className="gl-scrim is-open" onClick={onCancel} />
-      <div className="gl-dialog">
-        <div className="gl-dialog-box" ref={ref} role="alertdialog" aria-modal="true" aria-labelledby="gl-d-title" aria-describedby="gl-d-text">
-          <h2 id="gl-d-title">{title}</h2>
-          <p id="gl-d-text">{text}</p>
-          <div className="gl-row2">
-            <button className="gl-btn" type="button" data-autofocus onClick={onCancel} disabled={busy}>{danger ? 'Keep it' : 'Cancel'}</button>
-            <button className={`gl-btn ${danger ? 'is-danger' : 'is-strong'}`} type="button" onClick={onConfirm} disabled={busy}>
-              {busy ? 'Working…' : confirmLabel}
-            </button>
-          </div>
-        </div>
-      </div>
-    </>
-  )
+  useLayoutEffect(() => {
+    const dialog = ref.current
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  // Safari has no closedby="any", so a press on the backdrop is found by position.
+  const onPointerDown = (e) => {
+    const box = ref.current.getBoundingClientRect()
+    const inside = e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom
+    if (e.target === ref.current && !inside) onClose()
+  }
+  const onCancel = (e) => {
+    if (e.target !== ref.current) return
+    e.preventDefault()
+    onClose()
+  }
+  return <dialog ref={ref} onCancel={onCancel} onPointerDown={onPointerDown} {...props}>{children}</dialog>
 }
 
-export function Toast({ message }) {
-  return <div className={`gl-toast${message ? ' is-on' : ''}`} role="status" aria-live="polite">{message}</div>
-}
-
-// A centred window: focus moves in and stays, Escape or a click outside closes it.
 export function Modal({ title, sub, onClose, footer, children }) {
-  const ref = useRef(null)
-  useModal(true, onClose, ref)
+  const id = useId()
   return (
-    <div className="gx-scrim" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="gx-modal" ref={ref} role="dialog" aria-modal="true" aria-labelledby="gx-modal-title">
-        <div className="gx-modaltop">
-          <div><h3 id="gx-modal-title">{title}</h3>{sub && <p>{sub}</p>}</div>
-          <button className="gx-btn gx-ghost gx-sm gx-icon" type="button" aria-label="Close" onClick={onClose}>×</button>
-        </div>
-        {children}
-        {footer && <div className="gx-modalfoot">{footer}</div>}
+    <Dialog className="gx-modal" aria-labelledby={id} onClose={onClose}>
+      <div className="gx-top">
+        <div><h2 id={id}>{title}</h2>{sub && <p>{sub}</p>}</div>
+        <CloseButton onClose={onClose} />
       </div>
-    </div>
+      {children}
+      <div className="gx-modalfoot">{footer || <button className="gx-btn gx-primary" type="button" onClick={onClose}>Done</button>}</div>
+    </Dialog>
   )
+}
+
+export function Confirm({ title, text, label, danger, busy, onConfirm, onCancel }) {
+  const id = useId()
+  return (
+    <Dialog className="gx-modal is-small" role="alertdialog" aria-labelledby={`${id}t`} aria-describedby={`${id}d`} onClose={onCancel}>
+      <div className="gx-top"><div><h2 id={`${id}t`}>{title}</h2><p id={`${id}d`}>{text}</p></div></div>
+      <div className="gx-btnrow is-end">
+        <button className="gx-btn gx-lg" type="button" onClick={onCancel} disabled={busy}>{danger ? 'Keep it' : 'Cancel'}</button>
+        <button className={`gx-btn gx-lg gx-primary${danger ? ' gx-danger' : ''}`} type="button" onClick={onConfirm} disabled={busy}>{busy ? 'Working…' : label}</button>
+      </div>
+    </Dialog>
+  )
+}
+
+// A popover, so it also shows above an open dialog.
+export function Toast({ message }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    ref.current.hidePopover?.()
+    if (message) ref.current.showPopover?.()
+  }, [message])
+  return <div className="gx-toast" ref={ref} popover="manual" role="status" aria-live="polite">{message}</div>
+}
+
+// For panels that leave the page usable: Escape or a press outside closes
+// them. With `swallow`, that press does nothing else.
+export function useDismiss(ref, onClose, { active = true, swallow = false } = {}) {
+  useEffect(() => {
+    if (!active) return
+    const pressed = swallow ? 'click' : 'pointerdown'
+    const outside = (e) => {
+      if (ref.current?.contains(e.target)) return
+      if (swallow) { e.preventDefault(); e.stopPropagation() }
+      onClose()
+    }
+    const escape = (e) => { if (e.key === 'Escape') onClose() }
+    document.addEventListener(pressed, outside, true)
+    document.addEventListener('keydown', escape)
+    return () => { document.removeEventListener(pressed, outside, true); document.removeEventListener('keydown', escape) }
+  }, [active, swallow, onClose])
 }

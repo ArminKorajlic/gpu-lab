@@ -10,6 +10,7 @@ import sys
 import time
 
 PATH = os.environ.get("GPULAB_STATUS", "/workspace/gpulab-status.json")
+MAX_LOSSES = 200
 
 try:
   from transformers import TrainerCallback
@@ -53,7 +54,7 @@ class StatusCallback(TrainerCallback):
     write({
       "state": "training", "step": state.global_step, "steps": state.max_steps,
       "epoch": state.epoch, "epochs": args.num_train_epochs,
-      "loss": self.losses[-1] if self.losses else None, "losses": self.losses[-200:],
+      "loss": self.losses[-1] if self.losses else None, "losses": self.losses[-MAX_LOSSES:],
       "eta_s": elapsed / state.global_step * left if state.global_step else None,
     })
 

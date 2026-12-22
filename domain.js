@@ -1,6 +1,6 @@
 // Pure GPU Lab logic: no React, no network.
 
-export const DEFAULT_FILTERS = { q: '', price: '', country: '', sort: 'price', vram: 0, gpus: 0, region: '', reliable: false, now: true, spot: false }
+export const DEFAULT_FILTERS = { q: '', price: '', sort: 'price', vram: 0, gpus: 0, region: '', reliable: false, now: true, spot: false }
 
 // Region chips: Europe, North America, Asia. Lium sometimes gives only a continent name.
 const REGION_CODES = {
@@ -9,97 +9,69 @@ const REGION_CODES = {
   as: 'AE AZ BD CN GE HK ID IL IN JP KG KR KZ MN MY PH QA SA SG TH TR TW UZ VN',
 }
 export const REGIONS = [['eu', 'Europe'], ['na', 'North America'], ['as', 'Asia']]
-export function regionOf(cc, country) {
-  for (const [id, codes] of Object.entries(REGION_CODES)) if (cc && codes.split(' ').includes(cc)) return id
-  if (/europe/i.test(country)) return 'eu'
-  if (/asia/i.test(country)) return 'as'
-  if (/north america/i.test(country)) return 'na'
-  return ''
+function regionOf(cc, country) {
+  const byCode = REGIONS.find(([id]) => cc && REGION_CODES[id].split(' ').includes(cc))
+  const byName = () => REGIONS.find(([, name]) => country.toLowerCase().includes(name.toLowerCase()))
+  return (byCode || byName())?.[0] || ''
 }
 export const RELIABLE_PCT = 95
 
 // Setup choices map to Lium's public templates.
 export const SETUPS = [
-  { id: 'pytorch', template: 'cbc0ffdc-aa35-441a-abaa-170a87c51a64', name: 'PyTorch + CUDA', desc: 'PyTorch 2.11 · CUDA 12.8. Good for any training script.' },
-  { id: 'axolotl', template: '17bf739a-3262-4de5-ac4c-29ff26b8ff0c', name: 'Axolotl fine-tuning', desc: 'Ready for LoRA and full fine-tunes of open models.' },
-  { id: 'vllm', template: '1970deac-56a0-44bc-973b-3a4c9e39ac6b', name: 'vLLM server', desc: 'Serve a model with an OpenAI-style endpoint.' },
-  { id: 'llamacpp', template: 'bbc3b3eb-5210-4b6e-8ebc-9a561d42ad78', name: 'llama.cpp', desc: 'Run quantised models, light on GPU memory.' },
-  { id: 'cuda', template: '30612657-5da8-4c89-84af-0edd12bbc47c', name: 'CUDA toolkit', desc: 'CUDA 13 with nvcc. Needs a CUDA 13 driver.' },
+  { id: 'pytorch', template: 'cbc0ffdc-aa35-441a-abaa-170a87c51a64', name: 'PyTorch + CUDA' },
+  { id: 'axolotl', template: '17bf739a-3262-4de5-ac4c-29ff26b8ff0c', name: 'Axolotl fine-tuning' },
+  { id: 'vllm', template: '1970deac-56a0-44bc-973b-3a4c9e39ac6b', name: 'vLLM server' },
+  { id: 'llamacpp', template: 'bbc3b3eb-5210-4b6e-8ebc-9a561d42ad78', name: 'llama.cpp' },
+  { id: 'cuda', template: '30612657-5da8-4c89-84af-0edd12bbc47c', name: 'CUDA toolkit' },
 ]
 export const TTLS = [1, 2, 4, 8, 24]
 
 export function normalize(x) {
+  const country = x.country || ''
   return {
-    id: x.id, g: x.gpu_model, n: x.gpu_count, a: x.available_gpu_count, m: x.min_rentable_gpu_count || 1,
-    p: x.price_per_gpu_hour, v: x.gpu_memory_gb, c: x.cpu_count, r: x.ram_gb, d: x.disk_gb, cc: x.country_code,
-    co: x.country || '', ci: x.city || '', rel: x.reliability_score ?? x.node_reliability_pct ?? null, t: x.tier,
-    now: x.available_now, dl: x.network_download_mbps, cuda: parseFloat(x.cuda_driver) || null,
-    region: regionOf(x.country_code, x.country || ''),
+    id: x.id, gpu: x.gpu_model, gpus: x.gpu_count, free: x.available_gpu_count, minGpus: x.min_rentable_gpu_count || 1,
+    price: x.price_per_gpu_hour, memory: x.gpu_memory_gb, cpus: x.cpu_count, ram: x.ram_gb, disk: x.disk_gb,
+    countryCode: x.country_code, country, city: x.city || '', region: regionOf(x.country_code, country),
+    reliability: x.reliability_score ?? x.node_reliability_pct ?? null, spot: x.tier === 'spot',
+    available: x.available_now, download: x.network_download_mbps, cuda: parseFloat(x.cuda_driver) || null,
   }
 }
 
-export const money = (v, d = 2) => '$' + Number(v || 0).toFixed(d)
+export const money = (v) => '$' + Number(v || 0).toFixed(2)
+export const clock = (date) => new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(new Date(date))
+export const dateStamp = (date = new Date()) => date.toISOString().slice(0, 10)
+export const hoursLeft = (balance, burn) => Math.round(balance / burn)
+export const gpuName = (name) => name.replace(/^(NVIDIA )?(GeForce )?/, '')
+export const placeName = (city, country) => [city, country].filter((x) => typeof x === 'string' && x).join(', ')
 
-export function isRentable(x) {
-  return x.now && x.a >= Math.max(1, x.m)
+export const isRentable = (node) => node.available && node.free >= node.minGpus
+
+const SORT_BY = {
+  price: (a, b) => a.price - b.price,
+  vram: (a, b) => b.memory - a.memory || a.price - b.price,
+  rel: (a, b) => (b.reliability || 0) - (a.reliability || 0) || a.price - b.price,
+  dl: (a, b) => (b.download || 0) - (a.download || 0),
 }
 
 export function filterNodes(nodes, f) {
-  const q = f.q.trim().toLowerCase().replace(/\s+/g, ' ')
-  const list = nodes.filter((x) => {
-    if (f.now && !x.now) return false
-    if (!f.spot && x.t === 'spot') return false
-    if (f.vram && x.v < f.vram) return false
-    if (f.gpus && x.a < f.gpus) return false
-    if (f.region && x.region !== f.region) return false
-    if (f.reliable && !(x.rel >= RELIABLE_PCT)) return false
-    if (f.price && x.p > Number(f.price)) return false
-    if (f.country && x.cc !== f.country) return false
-    if (q) {
-      const g = x.g.toLowerCase()
-      if (!g.includes(q) && !g.replace(/ /g, '').includes(q.replace(/ /g, ''))) return false
-    }
-    return true
-  })
-  const by = {
-    price: (a, b) => a.p - b.p,
-    vram: (a, b) => b.v - a.v || a.p - b.p,
-    rel: (a, b) => (b.rel || 0) - (a.rel || 0) || a.p - b.p,
-    dl: (a, b) => (b.dl || 0) - (a.dl || 0),
-  }[f.sort]
-  return list.sort(by)
-}
-
-export function marketStats(nodes) {
-  const avail = nodes.filter((x) => x.now)
-  const cheapest = (pred) => avail.filter(pred).sort((a, b) => a.p - b.p)[0]
-  return {
-    count: avail.length,
-    models: new Set(avail.map((x) => x.g)).size,
-    c24: cheapest((x) => x.v >= 24 && x.t !== 'spot'),
-    h100: cheapest((x) => /H100/.test(x.g) && x.t !== 'spot'),
-  }
-}
-
-export function countries(nodes) {
-  const map = new Map()
-  nodes.forEach((x) => { if (x.cc) map.set(x.cc, x.co) })
-  return [...map].sort((a, b) => a[1].localeCompare(b[1]))
-}
-
-export function groupByModel(list) {
-  const groups = new Map()
-  for (const x of list) {
-    if (!groups.has(x.g)) groups.set(x.g, [])
-    groups.get(x.g).push(x)
-  }
-  return [...groups]
+  const squash = (text) => text.toLowerCase().replace(/\s+/g, '')
+  const q = squash(f.q)
+  return nodes.filter((x) => (
+    (!f.now || x.available)
+    && (f.spot || !x.spot)
+    && (!f.vram || x.memory >= f.vram)
+    && (!f.gpus || x.free >= f.gpus)
+    && (!f.region || x.region === f.region)
+    && (!f.reliable || x.reliability >= RELIABLE_PCT)
+    && (!f.price || x.price <= Number(f.price))
+    && squash(x.gpu).includes(q)
+  )).sort(SORT_BY[f.sort])
 }
 
 export function quote(node, gpus, ttl, balance) {
-  const perH = node.p * gpus
-  const max = perH * ttl
-  return { perH, max, after: balance == null ? null : balance - max }
+  const perHour = node.price * gpus
+  const max = perHour * ttl
+  return { perHour, max, short: balance != null && balance < max }
 }
 
 // Spending guard: limits the owner sets; "started" is what GPU Lab itself
@@ -107,7 +79,7 @@ export function quote(node, gpus, ttl, balance) {
 export const DEFAULT_GUARD = { day: 15, mon: 150, one: 5 }
 
 export function guardUsage(ledger, now = new Date()) {
-  const day = now.toISOString().slice(0, 10)
+  const day = dateStamp(now)
   const mon = day.slice(0, 7)
   let today = 0, month = 0
   for (const e of ledger || []) {
@@ -133,17 +105,21 @@ export function podRemovalAt(pod) {
 
 export function podLabel(pod) {
   const n = Number(pod.gpu_count) || 1
-  return `${n} × ${(pod.gpu_name || 'GPU').replace(/^NVIDIA (GeForce )?/, '')}`
+  return `${n} × ${gpuName(pod.gpu_name || 'GPU')}`
 }
 
+const POD_STATES = [
+  [/^RUNNING$/, 'Running', ''],
+  [/PENDING|CREAT|START/, 'Starting', 'is-starting'],
+  [/FAIL|ERROR/, 'Failed', 'is-bad'],
+  [/DELET|STOP/, 'Ending', 'is-wait'],
+]
 export function podState(pod) {
-  const s = String(pod.status || '').toUpperCase()
-  if (s === 'RUNNING') return { label: 'Running', tone: '' }
-  if (s.includes('PENDING') || s.includes('CREAT') || s.includes('START')) return { label: 'Starting', tone: 'is-starting' }
-  if (s.includes('FAIL') || s.includes('ERROR')) return { label: 'Failed', tone: 'is-bad' }
-  if (s.includes('DELET') || s.includes('STOP')) return { label: 'Ending', tone: 'is-wait' }
-  return { label: s ? s.charAt(0) + s.slice(1).toLowerCase() : 'Unknown', tone: 'is-wait' }
+  const status = String(pod.status || '').toUpperCase()
+  const [, label, tone] = POD_STATES.find(([pattern]) => pattern.test(status)) || [null, status ? status[0] + status.slice(1).toLowerCase() : 'Unknown', 'is-wait']
+  return { label, tone }
 }
+export const isRunning = (pod) => podState(pod).label === 'Running'
 
 // Lium's GPU-utilization answer has no published schema; read the common shapes.
 export function readGpuUsage(data) {
@@ -156,13 +132,19 @@ export function readGpuUsage(data) {
   }))
 }
 
-export const AGENT_KEY_NAME = 'mobius-agent'
+export function averageUse(gpus) {
+  if (!gpus.length) return null
+  return gpus.reduce((sum, g) => sum + (g.util || 0), 0) / gpus.length
+}
 
 // New accounts sign up through this link, so Lium credits the referral.
 export const SIGNUP_URL = 'https://lium.io/register?ref=LIUM-WRDUGXQN'
+export const BILLING_URL = 'https://lium.io/billing'
+export const MIN_BALANCE = 10 // Lium rents nothing below this
 
 // The cheapest free machine of each 24 GB+ model, cheapest first.
 export function cheapestModels(nodes, count = 5) {
-  const list = filterNodes(nodes, { ...DEFAULT_FILTERS, vram: 24 }).filter(isRentable)
-  return groupByModel(list).slice(0, count).map(([, [node]]) => node)
+  const seen = new Set()
+  return filterNodes(nodes, { ...DEFAULT_FILTERS, vram: 24 })
+    .filter((node) => isRentable(node) && !seen.has(node.gpu) && seen.add(node.gpu)).slice(0, count)
 }
